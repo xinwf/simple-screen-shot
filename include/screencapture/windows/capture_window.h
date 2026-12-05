@@ -14,8 +14,9 @@ class ToolCap;
 class ToolLong;
 class ToolVideo;
 class VideoCountdownWindow;
+class VideoFrameWindow;
 
-enum class CapStage { Select, Adjust, Annotate, Long, Video };
+enum class CapStage { Select, Adjust, Annotate, Long, Video, VideoResult };
 
 class CaptureWindow : public sc::ui::BaseWindow {
 public:
@@ -26,6 +27,8 @@ public:
     static bool hasWindow();
     static void closeAll();
     static void setOverlaysVisible(bool visible);
+    // Bound to the configurable global "stop recording" hotkey.
+    static void stopVideoByHotkey();
 
     void onCreated() override;
     void onShown() override;
@@ -59,12 +62,20 @@ private:
     void updateCursorForPos(const core::PointF& pos);
     void paintMagnifier(gfx::CanvasContext& ctx, const core::PointF& pos);
     void stopAndSaveVideo(bool toClipboard);
+    void stopAndShowResult();
+    void startRecording();
 
     static std::vector<std::unique_ptr<CaptureWindow>> instances_;
     static bool suppressAutoQuit_;
     // True while a stopped recording is being finalised on a worker thread;
     // guards against a second stop click and keeps auto-quit waiting.
     static bool videoExporting_;
+    static CaptureWindow* activeVideoWindow_;
+    static CaptureWindow* videoResultWindow_;
+    static std::shared_ptr<sc::media::VideoRecorder> videoResultRecorder_;
+    static bool videoResultQuit_;
+    static void showVideoResult();
+    static void finishVideoResult();
 
     core::RectI monitor_{};
     std::shared_ptr<gfx::ImageSurface> screenImage_;
@@ -93,6 +104,9 @@ private:
     std::unique_ptr<sc::media::VideoRecorder> videoRecorder_;
     int videoElapsedSec_{0};
     std::unique_ptr<VideoCountdownWindow> countdownWindow_;
+    std::unique_ptr<VideoFrameWindow> frameWindow_;
+    bool videoStarted_{false};
+    bool pickingWindowForVideo_{false};
 
     // Magnifier cached text layouts
     std::unique_ptr<gfx::TextLayout> magText1_;

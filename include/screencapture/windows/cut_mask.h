@@ -29,7 +29,8 @@ public:
     bool hasRect() const noexcept { return maskRect.right > maskRect.left && maskRect.bottom > maskRect.top; }
     MaskHit hitTestAt(const core::PointF& pos) const { return hasRect() ? hitTest(maskRect, pos) : MaskHit::NoHit; }
 
-    void paint(gfx::CanvasContext& ctx);
+    void paint(gfx::CanvasContext& ctx,
+               const core::ColorRgba& border = core::ColorRgba::fromHex(0x1677FF));
 
     core::RectF maskRect{};
     float strokeWidth{2.f};

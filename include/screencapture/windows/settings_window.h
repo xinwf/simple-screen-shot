@@ -30,10 +30,12 @@ private:
     void setStatusMsg(const std::string& msg, uint32_t color);
     bool applyDirChanges();
     // Shared by the apply button and the Enter key: trims the raw text,
-    // re-registers the global grab, persists it, and rolls back to the
-    // previously stored key when the combination is invalid or taken.
+    // re-registers both global grabs, persists the value, and rolls back on
+    // an invalid or already-taken combination.
     bool applyHotkey(const std::string& rawKey);
     void resetHotkey();
+    bool applyStopHotkey(const std::string& rawKey);
+    void resetStopHotkey();
     sc::ui::TextBox* focusedField() const;
     void focusField(sc::ui::TextBox* box);
 
@@ -41,6 +43,8 @@ private:
 
     sc::ui::TextBox* hotkeyBox_{nullptr};
     sc::ui::WidgetNode* hotkeyField_{nullptr};
+    sc::ui::TextBox* stopHotkeyBox_{nullptr};
+    sc::ui::WidgetNode* stopHotkeyField_{nullptr};
     sc::ui::TextBox* dirBox_{nullptr};
     sc::ui::WidgetNode* dirField_{nullptr};
     sc::ui::Label* statusLabel_{nullptr};

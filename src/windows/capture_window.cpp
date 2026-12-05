@@ -2,6 +2,7 @@
 #include "screencapture/windows/save_dialog.h"
 #include "screencapture/windows/tool_bars.h"
 #include "screencapture/windows/pin_window.h"
+#include "screencapture/windows/video_frame_window.h"
 #include "screencapture/core/app_context.h"
 #include "screencapture/core/config_manager.h"
 #include "screencapture/core/i18n.h"
@@ -14,6 +15,8 @@
 #include "screencapture/media/ocr_runner.h"
 #include "screencapture/media/qr_scanner.h"
 #include "screencapture/gfx/text_layout.h"
+#include <gdk/gdkx.h>
+#include <X11/Xlib.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -26,6 +29,19 @@ namespace sc::windows {
 std::vector<std::unique_ptr<CaptureWindow>> CaptureWindow::instances_;
 bool CaptureWindow::suppressAutoQuit_ = false;
 bool CaptureWindow::videoExporting_ = false;
+CaptureWindow* CaptureWindow::activeVideoWindow_ = nullptr;
+CaptureWindow* CaptureWindow::videoResultWindow_ = nullptr;
+std::shared_ptr<sc::media::VideoRecorder> CaptureWindow::videoResultRecorder_;
+bool CaptureWindow::videoResultQuit_ = false;
+
+// While recording, every overlay is hidden. Move X input focus to the window
+// under the pointer so typing / clicking reaches the application being recorded.
+static void releaseVideoFocus() {
+    Display* dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+    if (!dpy) return;
+    XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
+    XFlush(dpy);
+}
 
 static int64_t nowMs() {
     using namespace std::chrono;
@@ -420,7 +436,15 @@ void CaptureWindow::paintMagnifier(gfx::CanvasContext& ctx, const core::PointF& 
 void CaptureWindow::onPaint(gfx::CanvasContext& ctx) {
     ctx.clear({0.f, 0.f, 0.f, 0.f});
 
-    if (stage_ == CapStage::Long || stage_ == CapStage::Video) {
+    if (stage_ == CapStage::Video) {
+        // Video region selection: keep a solid red frame (plus its resize
+        // handles) visible the whole time, distinct from the blue screenshot
+        // selection. Blinking starts only once recording is actually running.
+        cutMask_->paint(ctx, core::ColorRgba::fromHex(0xFF4D4F));
+        return;
+    }
+
+    if (stage_ == CapStage::Long) {
         auto r = cutMask_->maskRect;
         auto dim = core::ColorRgba::fromRgbaHex(0x00000075);
         if (r.top > 0) ctx.fillRect({0, 0, width, r.top}, dim);
@@ -428,12 +452,9 @@ void CaptureWindow::onPaint(gfx::CanvasContext& ctx) {
         if (r.left > 0) ctx.fillRect({0, r.top, r.left, r.bottom}, dim);
         if (r.right < width) ctx.fillRect({r.right, r.top, width, r.bottom}, dim);
 
-        auto borderCol = (stage_ == CapStage::Video)
-            ? core::ColorRgba::fromHex(0xFF4D4F)
-            : core::ColorRgba::fromHex(0x1677FF);
-        ctx.strokeRect(r, borderCol, 2.f * dpi);
+        ctx.strokeRect(r, core::ColorRgba::fromHex(0x1677FF), 2.f * dpi);
 
-        if (stage_ == CapStage::Long && longResult_ && longResult_->valid()) {
+        if (longResult_ && longResult_->valid()) {
             float pw = 180.f * dpi;
             float ph = std::min(height - 40.f,
                 pw * static_cast<float>(longResult_->height()) / std::max(1u, longResult_->width()));
@@ -476,7 +497,7 @@ void CaptureWindow::updateCursorForPos(const core::PointF& pos) {
         setCursorByHint(3); // crosshair
         return;
     }
-    if (stage_ == CapStage::Adjust && cutMask_) {
+    if ((stage_ == CapStage::Adjust || stage_ == CapStage::Video) && cutMask_) {
         MaskHit hit = cutMask_->hitTestAt(pos);
         switch (hit) {
             case MaskHit::Inside:      setCursorByHint(1); break; // move
@@ -518,6 +539,8 @@ void CaptureWindow::onMouseDown(const core::PointF& pos, bool right) {
             if (toolCap_) toolCap_->hide();
             cutMask_->highlight(pos, visibleWindows_, {monitor_.left, monitor_.top});
             refresh();
+        } else if (stage_ == CapStage::VideoResult) {
+            finishVideoResult();
         } else {
             closeAll();
         }
@@ -531,7 +554,22 @@ void CaptureWindow::onMouseDown(const core::PointF& pos, bool right) {
     if (toolLong_ && toolLong_->tryHandleScreenClick(screenX, screenY)) return;
     if (toolVideo_ && toolVideo_->tryHandleScreenClick(screenX, screenY)) return;
 
-    if (stage_ == CapStage::Long || stage_ == CapStage::Video) return;
+    if (stage_ == CapStage::Long) return;
+    if (stage_ == CapStage::Video) {
+        if (videoStarted_) return;
+        if (pickingWindowForVideo_) {
+            cutMask_->highlight(pos, visibleWindows_, {monitor_.left, monitor_.top});
+            pickingWindowForVideo_ = false;
+            if (toolVideo_) toolVideo_->setWindowPick(false);
+            refresh();
+            return;
+        }
+        isPress_ = true;
+        cutMask_->startAdjust(pos);
+        if (toolVideo_) toolVideo_->hide();
+        updateCursorForPos(pos);
+        return;
+    }
 
     int64_t t = nowMs();
     if (stage_ == CapStage::Adjust &&
@@ -563,12 +601,18 @@ void CaptureWindow::onMouseDown(const core::PointF& pos, bool right) {
 
 void CaptureWindow::onMouseMove(const core::PointF& pos) {
     mousePos_ = pos;
-    if (stage_ == CapStage::Annotate || stage_ == CapStage::Long || stage_ == CapStage::Video) return;
+    if (stage_ == CapStage::Annotate || stage_ == CapStage::Long) return;
+    if (stage_ == CapStage::Video && videoStarted_) return;
+    if (stage_ == CapStage::Video && pickingWindowForVideo_) {
+        cutMask_->highlight(pos, visibleWindows_, {monitor_.left, monitor_.top});
+        refresh();
+        return;
+    }
 
     if (isPress_ && stage_ == CapStage::Select) {
         cutMask_->makeRect(pos);
         refresh();
-    } else if (isPress_ && stage_ == CapStage::Adjust) {
+    } else if (isPress_ && (stage_ == CapStage::Adjust || stage_ == CapStage::Video)) {
         cutMask_->adjust(pos);
         refresh();
     } else if (stage_ == CapStage::Select) {
@@ -586,7 +630,7 @@ void CaptureWindow::onMouseMove(const core::PointF& pos) {
         cutMask_->highlight(pos, visibleWindows_, {monitor_.left, monitor_.top});
         refresh();
         updateCursorForPos(pos);
-    } else if (stage_ == CapStage::Adjust) {
+    } else if (stage_ == CapStage::Adjust || stage_ == CapStage::Video) {
         updateCursorForPos(pos);
     }
 }
@@ -615,6 +659,13 @@ void CaptureWindow::onMouseUp(const core::PointF& pos, bool right) {
             toolCap_->raise();
         }
         refresh();
+    } else if (stage_ == CapStage::Video) {
+        if (toolVideo_) {
+            layoutTool(toolVideo_.get());
+            toolVideo_->show();
+            toolVideo_->raise();
+        }
+        refresh();
     }
 }
 
@@ -627,6 +678,13 @@ void CaptureWindow::onKeyDown(uint32_t key) {
     constexpr uint32_t GDK_RIGHT = 0xff53;
     constexpr uint32_t GDK_DOWN = 0xff54;
 
+    // The result bar owns its own actions; never fall through to the image
+    // copy/save shortcuts from the screenshot stages.
+    if (stage_ == CapStage::VideoResult) {
+        if (key == GDK_ESCAPE) finishVideoResult();
+        return;
+    }
+
     if (key == GDK_ESCAPE) {
         if (stage_ == CapStage::Long) killTimer(kScrollMsg);
         if (stage_ == CapStage::Video) {
@@ -636,6 +694,9 @@ void CaptureWindow::onKeyDown(uint32_t key) {
             }
             killTimer(kVideoTickMsg);
             if (videoRecorder_ && videoRecorder_->recording()) videoRecorder_->cancel();
+            if (frameWindow_) { frameWindow_->close(); frameWindow_.reset(); }
+            if (activeVideoWindow_ == this) activeVideoWindow_ = nullptr;
+            videoStarted_ = false;
         }
         if (stage_ == CapStage::Annotate) {
             PinWindow::closeInPlace();
@@ -714,12 +775,19 @@ void CaptureWindow::closeAllTools() {
     if (toolCap_) { toolCap_->close(); toolCap_.reset(); }
     if (toolLong_) { toolLong_->close(); toolLong_.reset(); }
     if (toolVideo_) { toolVideo_->close(); toolVideo_.reset(); }
+    if (frameWindow_) { frameWindow_->close(); frameWindow_.reset(); }
 }
 
 void CaptureWindow::onDestroy() {
     closed_ = true;
     killTimer(kScrollMsg);
     killTimer(kVideoTickMsg);
+    if (activeVideoWindow_ == this) {
+        activeVideoWindow_ = nullptr;
+        videoStarted_ = false;
+        if (videoRecorder_ && videoRecorder_->recording()) videoRecorder_->cancel();
+    }
+    if (frameWindow_) frameWindow_->hide();
     if (countdownWindow_) {
         countdownWindow_->close();
         countdownWindow_.reset();
@@ -968,13 +1036,14 @@ void CaptureWindow::longStep() {
 void CaptureWindow::onTimer(uint32_t id) {
     if (id == kScrollMsg) {
         longStep();
-    } else if (id == kVideoTickMsg && toolVideo_ && videoRecorder_ && videoRecorder_->recording()) {
+    } else if (id == kVideoTickMsg && videoRecorder_ && videoRecorder_->recording()) {
         ++videoElapsedSec_;
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%02d:%02d / %s",
                       videoElapsedSec_ / 60, videoElapsedSec_ % 60,
-                      toolVideo_->isMp4() ? "120:00" : "06:00");
-        toolVideo_->setTimerText(buf);
+                      videoRecorder_->isGif() ? "06:00" : "120:00");
+        if (frameWindow_) frameWindow_->setTimerText(buf);
+        if (toolVideo_) toolVideo_->setTimerText(buf);
         // Timers are one-shot: re-arm for the next elapsed second.
         setTimer(1000, kVideoTickMsg);
     }
@@ -984,16 +1053,25 @@ void CaptureWindow::startVideo() {
     closeOtherOverlays();
     stage_ = CapStage::Video;
     cutMask_->hideLabel = true;
+    cutMask_->showHandles = true;
+    videoStarted_ = false;
+    pickingWindowForVideo_ = false;
     if (toolCap_) toolCap_->hide();
 
-    // Hollow out the interior of the selection rectangle so the live application
-    // underneath is completely visible and interactive during recording!
-    hollowRect(cutMask_->maskRect);
-
+    // No XShape hole here: during setup the overlay must still receive clicks
+    // (needed by "select window"). Once recording actually starts, all
+    // overlays are hidden instead, which is both simpler and fully transparent
+    // to mouse and keyboard input.
     toolVideo_ = std::make_unique<ToolVideo>();
     toolVideo_->onAction = [this](const std::string& act) {
+        if (act == "window") {
+            if (videoStarted_) return;
+            pickingWindowForVideo_ = true;
+            if (toolVideo_) toolVideo_->setWindowPick(true);
+            return;
+        }
         if (act == "start") {
-            if (countdownWindow_ || (videoRecorder_ && videoRecorder_->recording())) return;
+            if (countdownWindow_ || videoStarted_ || (videoRecorder_ && videoRecorder_->recording())) return;
             if (!sc::media::VideoRecorder::ffmpegAvailable()) {
                 if (toolVideo_) toolVideo_->hide();
                 hide();
@@ -1009,49 +1087,12 @@ void CaptureWindow::startVideo() {
                 static_cast<float>(r.width()), static_cast<float>(r.height()));
 
             countdownWindow_ = std::make_unique<VideoCountdownWindow>(
-                [this]() {
-                    countdownWindow_.reset();
-                    if (!videoRecorder_) videoRecorder_ = std::make_unique<sc::media::VideoRecorder>();
-                    auto region = cutRectScreen();
-                    // Inset by 2px so the red recording frame is not recorded into the video
-                    region.left += 2;
-                    region.top += 2;
-                    region.right -= 2;
-                    region.bottom -= 2;
-                    bool ok = toolVideo_->isMp4()
-                        ? videoRecorder_->startMp4(region, 30, toolVideo_->useSpeaker(), toolVideo_->useMic())
-                        : videoRecorder_->startGif(region, 15);
-                    if (ok) {
-                        videoElapsedSec_ = 0;
-                        toolVideo_->showRecording(true);
-                        layoutTool(toolVideo_.get());
-                        setTimer(1000, kVideoTickMsg);
-                    } else {
-                        if (toolVideo_) toolVideo_->hide();
-                        hide();
-                        auto i18n = sc::core::I18n::get();
-                        showInfoDialog(i18n->get("about.sysTip"),
-                                       sc::media::VideoRecorder::ffmpegAvailable()
-                                           ? i18n->get("video.recordFailed")
-                                           : i18n->get("video.ffmpegMissing"));
-                        closeAll();
-                    }
-                },
-                [this]() {
-                    countdownWindow_.reset();
-                }
+                [this]() { countdownWindow_.reset(); startRecording(); },
+                [this]() { countdownWindow_.reset(); }
             );
             countdownWindow_->start(centerRect);
-        } else if (act == "stop" || act == "save") {
+        } else if (act == "close") {
             if (countdownWindow_) { countdownWindow_->close(); countdownWindow_.reset(); }
-            stopAndSaveVideo(false);
-        } else if (act == "clipboard") {
-            if (countdownWindow_) { countdownWindow_->close(); countdownWindow_.reset(); }
-            stopAndSaveVideo(true);
-        } else if (act == "close" || act == "discard") {
-            if (countdownWindow_) { countdownWindow_->close(); countdownWindow_.reset(); }
-            killTimer(kVideoTickMsg);
-            if (videoRecorder_ && videoRecorder_->recording()) videoRecorder_->cancel();
             closeAll();
         }
     };
@@ -1063,6 +1104,50 @@ void CaptureWindow::startVideo() {
         {sc::ui::WindowFlag::Topmost, sc::ui::WindowFlag::ToolWindow, sc::ui::WindowFlag::NoActivate});
     layoutTool(toolVideo_.get());
     refresh();
+}
+
+void CaptureWindow::startRecording() {
+    if (!toolVideo_) return;
+    if (!videoRecorder_) videoRecorder_ = std::make_unique<sc::media::VideoRecorder>();
+
+    auto region = cutRectScreen();
+    // Inset by 2px so the red border / glass ring is never recorded.
+    region.left += 2;
+    region.top += 2;
+    region.right -= 2;
+    region.bottom -= 2;
+    const bool mp4 = toolVideo_->isMp4();
+    bool ok = mp4
+        ? videoRecorder_->startMp4(region, 30, toolVideo_->useSpeaker(), toolVideo_->useMic())
+        : videoRecorder_->startGif(region, 15);
+    if (!ok) {
+        if (toolVideo_) toolVideo_->hide();
+        hide();
+        auto i18n = sc::core::I18n::get();
+        showInfoDialog(i18n->get("about.sysTip"),
+                       sc::media::VideoRecorder::ffmpegAvailable()
+                           ? i18n->get("video.recordFailed")
+                           : i18n->get("video.ffmpegMissing"));
+        closeAll();
+        return;
+    }
+
+    videoStarted_ = true;
+    activeVideoWindow_ = this;
+    suppressAutoQuit_ = true;
+    videoElapsedSec_ = 0;
+
+    if (toolVideo_) toolVideo_->hide();
+    setOverlaysVisible(false);
+    releaseVideoFocus();
+
+    std::string hint = sc::core::I18n::get()->get("video.frameHint");
+    const std::string key = sc::core::ConfigManager::get()->getShortcutKey("stopVideo");
+    auto pos = hint.find("{key}");
+    if (pos != std::string::npos) hint.replace(pos, 5, key);
+    frameWindow_ = std::make_unique<VideoFrameWindow>();
+    frameWindow_->start(cutRectScreen(), hint);
+    setTimer(1000, kVideoTickMsg);
 }
 
 void CaptureWindow::stopAndSaveVideo(bool toClipboard) {
@@ -1132,6 +1217,124 @@ void CaptureWindow::stopAndSaveVideo(bool toClipboard) {
             }
         });
     });
+}
+
+void CaptureWindow::stopVideoByHotkey() {
+    if (!activeVideoWindow_ || videoExporting_) return;
+    activeVideoWindow_->stopAndShowResult();
+}
+
+void CaptureWindow::stopAndShowResult() {
+    if (videoExporting_ || !videoStarted_) return;
+    if (countdownWindow_) {
+        countdownWindow_->cancel();
+        countdownWindow_.reset();
+    }
+    killTimer(kVideoTickMsg);
+    videoStarted_ = false;
+    activeVideoWindow_ = nullptr;
+    videoResultWindow_ = this;
+    videoResultQuit_ = sc::core::AppContext::get()->autoQuit();
+
+    if (frameWindow_) { frameWindow_->close(); frameWindow_.reset(); }
+    if (!videoRecorder_ || !videoRecorder_->recording()) {
+        showInfoDialog(sc::core::I18n::get()->get("about.sysTip"),
+                       sc::core::I18n::get()->get("video.recordFailed"));
+        suppressAutoQuit_ = false;
+        closeAll();
+        return;
+    }
+
+    // Encoding / GIF conversion / audio mux can be slow: finish it off the UI
+    // thread, then bring back the selection UI with the output ready to save.
+    suppressAutoQuit_ = true;
+    videoExporting_ = true;
+    auto* app = sc::core::AppContext::get();
+    std::shared_ptr<sc::media::VideoRecorder> recorder = std::move(videoRecorder_);
+    app->runBackground([app, recorder]() {
+        recorder->stop();
+        const bool valid = recorder->outputValid();
+        app->postTask([app, recorder, valid]() {
+            videoExporting_ = false;
+            if (valid) {
+                videoResultRecorder_ = recorder;
+                showVideoResult();
+            } else {
+                showInfoDialog(sc::core::I18n::get()->get("about.sysTip"),
+                               sc::core::I18n::get()->get("video.recordFailed"));
+                suppressAutoQuit_ = false;
+                if (videoResultWindow_ && !videoResultWindow_->closed_) {
+                    videoResultWindow_->closeAll();
+                }
+                if (videoResultQuit_) app->quit(0);
+            }
+        });
+    });
+}
+
+void CaptureWindow::showVideoResult() {
+    auto* self = videoResultWindow_;
+    if (!self || self->closed_) {
+        finishVideoResult();
+        return;
+    }
+
+    // Fresh backdrop: the desktop may have changed entirely during recording.
+    self->screenImage_ = sc::platform::ScreenCapturer::capture(
+        self->monitor_.left, self->monitor_.top,
+        self->monitor_.width(), self->monitor_.height());
+    self->stage_ = CapStage::VideoResult;
+    self->cutMask_->showHandles = false;
+    self->cutMask_->hideLabel = true;
+    self->pickingWindowForVideo_ = false;
+    self->setOverlaysVisible(true);
+    self->grabKeyboardFocus();
+
+    self->toolVideo_->showFinished();
+    self->toolVideo_->onAction = [self](const std::string& id) {
+        if (id == "finish") {
+            finishVideoResult();
+            return;
+        }
+        auto recorder = videoResultRecorder_;
+        if (!recorder) {
+            finishVideoResult();
+            return;
+        }
+        if (id == "save") {
+            if (self->toolVideo_) self->toolVideo_->hide();
+            self->setOverlaysVisible(false);
+            const std::string ext = recorder->isGif() ? "gif" : "mp4";
+            auto dst = sc::platform::FileDialog::saveImage(ext);
+            if (!dst.empty()) {
+                std::error_code ec;
+                std::filesystem::copy_file(recorder->outputPath(), dst,
+                    std::filesystem::copy_options::overwrite_existing, ec);
+            }
+        } else if (id == "clipboard") {
+            if (recorder->isGif()) {
+                sc::platform::ClipboardService::setGif(recorder->outputPath());
+            } else {
+                sc::platform::ClipboardService::setFile(recorder->outputPath(), "video/mp4");
+            }
+        }
+        finishVideoResult();
+    };
+    self->layoutTool(self->toolVideo_.get());
+    self->toolVideo_->show();
+    self->toolVideo_->raise();
+    self->refresh();
+}
+
+void CaptureWindow::finishVideoResult() {
+    auto* self = videoResultWindow_;
+    const bool quit = videoResultQuit_;
+    videoResultRecorder_.reset();
+    videoResultWindow_ = nullptr;
+    videoResultQuit_ = false;
+    suppressAutoQuit_ = false;
+    if (self && !self->closed_) self->closeAll();
+    if (quit) sc::core::AppContext::get()->quit(0);
 }
 
 void CaptureWindow::startOcr() {

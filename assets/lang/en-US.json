@@ -69,6 +69,11 @@
     "recordSystem": "Record system audio",
     "recordMic": "Record microphone",
     "startRecord": "Start Recording",
+    "selectWindow": "Window",
+    "selectWindowTip": "Click a window to snap the recording region to it",
+    "frameHint": "{key} to stop",
+    "finished": "Recording finished",
+    "finish": "Done",
     "exit": "Exit",
     "stopClipboard": "Stop recording and copy to clipboard",
     "stopFile": "Stop recording and save to file",
@@ -90,6 +95,7 @@
     "hotkeyUpdated": "Hotkey updated and active!",
     "hotkeyFail": "Failed to register hotkey (invalid format or already taken)",
     "hotkeyReset": "Default hotkey Ctrl+Alt+A restored",
+    "stopHotkeyReset": "Default stop-recording hotkey Ctrl+Alt+S restored",
     "hotkeyPrompt": "Press keys on keyboard to record shortcut (e.g. Ctrl+Alt+A)",
     "langChangedZh": "Language switched to 中文 (简体)",
     "langChangedEn": "Language changed to English"
@@ -100,7 +106,8 @@
     "copySuccess": "Copied successfully",
     "sysTip": "Information",
     "language": "UI language: ",
-    "hotkey": "Capture hotkey: "
+    "hotkey": "Capture hotkey: ",
+    "stopHotkey": "Stop recording hotkey: "
   },
   "shortcut": {
     "cap": "Launch App:",

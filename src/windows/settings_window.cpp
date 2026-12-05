@@ -3,6 +3,7 @@
 #include "screencapture/core/app_context.h"
 #include "screencapture/core/config_manager.h"
 #include "screencapture/core/i18n.h"
+#include "screencapture/core/hotkey_manager.h"
 #include "screencapture/platform/x11_display.h"
 #include "screencapture/platform/global_shortcut.h"
 #include "screencapture/platform/file_dialog.h"
@@ -64,7 +65,7 @@ void SettingsWindow::init() {
     const auto& m = monitors.front();
 
     instance_.reset(new SettingsWindow());
-    constexpr float kW = 460.f, kH = 340.f;
+    constexpr float kW = 460.f, kH = 400.f;
     float left = static_cast<float>(m.left) + (static_cast<float>(m.width()) - kW) * 0.5f;
     float top = static_cast<float>(m.top) + (static_cast<float>(m.height()) - kH) * 0.5f;
     // Standard toplevel window (NOT override-redirect Topmost) so it does not
@@ -115,46 +116,54 @@ void SettingsWindow::dispose() {
     }
 }
 
-bool SettingsWindow::applyHotkey(const std::string& rawKey) {
-    std::string newKey = rawKey;
-    while (!newKey.empty() && (newKey.back() == ' ' || newKey.back() == '\t')) newKey.pop_back();
-    size_t start = newKey.find_first_not_of(" \t");
-    newKey = (start == std::string::npos) ? std::string() : newKey.substr(start);
-    if (newKey.empty()) newKey = "Ctrl+Alt+A";
+namespace {
+std::string trimHotkey(const std::string& raw) {
+    std::string s = raw;
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    size_t start = s.find_first_not_of(" \t");
+    return (start == std::string::npos) ? std::string() : s.substr(start);
+}
+} // namespace
 
-    auto* cfg = sc::core::ConfigManager::get();
-    auto* shortcuts = sc::platform::GlobalShortcut::get();
-    auto startCapture = []() {
-        if (!CaptureWindow::hasWindow()) CaptureWindow::init();
-    };
-    shortcuts->unregisterAll();
-    if (shortcuts->registerHotkey(newKey, startCapture)) {
-        cfg->setShortcutKey("cap", newKey);   // persists via setString -> save()
+bool SettingsWindow::applyHotkey(const std::string& rawKey) {
+    std::string newKey = trimHotkey(rawKey);
+    if (newKey.empty()) newKey = "Ctrl+Alt+A";
+    if (sc::core::HotkeyManager::applyCapture(newKey)) {
         setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyUpdated"), 0x52C41AFF);
         return true;
     }
-    // Restore the previous working grab so the user is never left hotkey-less.
-    shortcuts->registerHotkey(cfg->getShortcutKey("cap"), startCapture);
-    if (hotkeyBox_) hotkeyBox_->setText(cfg->getShortcutKey("cap"));
+    if (hotkeyBox_) hotkeyBox_->setText(sc::core::ConfigManager::get()->getShortcutKey("cap"));
     setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyFail"), 0xFF4D4FFF);
     return false;
 }
 
 void SettingsWindow::resetHotkey() {
-    auto* cfg = sc::core::ConfigManager::get();
-    const std::string defKey = "Ctrl+Alt+A";
-    auto* shortcuts = sc::platform::GlobalShortcut::get();
-    shortcuts->unregisterAll();
-    shortcuts->registerHotkey(defKey, []() {
-        if (!CaptureWindow::hasWindow()) CaptureWindow::init();
-    });
-    cfg->setShortcutKey("cap", defKey);
-    if (hotkeyBox_) hotkeyBox_->setText(defKey);
+    sc::core::HotkeyManager::resetCapture();
+    if (hotkeyBox_) hotkeyBox_->setText("Ctrl+Alt+A");
     setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyReset"), 0x52C41AFF);
+}
+
+bool SettingsWindow::applyStopHotkey(const std::string& rawKey) {
+    std::string newKey = trimHotkey(rawKey);
+    if (newKey.empty()) newKey = "Ctrl+Alt+S";
+    if (sc::core::HotkeyManager::applyStopVideo(newKey)) {
+        setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyUpdated"), 0x52C41AFF);
+        return true;
+    }
+    if (stopHotkeyBox_) stopHotkeyBox_->setText(sc::core::ConfigManager::get()->getShortcutKey("stopVideo"));
+    setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyFail"), 0xFF4D4FFF);
+    return false;
+}
+
+void SettingsWindow::resetStopHotkey() {
+    sc::core::HotkeyManager::resetStopVideo();
+    if (stopHotkeyBox_) stopHotkeyBox_->setText("Ctrl+Alt+S");
+    setStatusMsg(sc::core::I18n::get()->get("setting.stopHotkeyReset"), 0x52C41AFF);
 }
 
 sc::ui::TextBox* SettingsWindow::focusedField() const {
     if (hotkeyBox_ && hotkeyBox_->isFocused) return hotkeyBox_;
+    if (stopHotkeyBox_ && stopHotkeyBox_->isFocused) return stopHotkeyBox_;
     if (dirBox_ && dirBox_->isFocused) return dirBox_;
     return nullptr;
 }
@@ -162,9 +171,10 @@ sc::ui::TextBox* SettingsWindow::focusedField() const {
 void SettingsWindow::focusField(sc::ui::TextBox* box) {
     if (!box) return;
     if (hotkeyBox_ && hotkeyBox_ != box) hotkeyBox_->blur();
+    if (stopHotkeyBox_ && stopHotkeyBox_ != box) stopHotkeyBox_->blur();
     if (dirBox_ && dirBox_ != box) dirBox_->blur();
     box->focus();
-    if (box == hotkeyBox_) {
+    if (box == hotkeyBox_ || box == stopHotkeyBox_) {
         setStatusMsg(sc::core::I18n::get()->get("setting.hotkeyPrompt"), 0x1677FFFF);
     }
 }
@@ -222,6 +232,8 @@ void SettingsWindow::rebuildUI() {
     body->removeAllChildren();
     hotkeyBox_ = nullptr;
     hotkeyField_ = nullptr;
+    stopHotkeyBox_ = nullptr;
+    stopHotkeyField_ = nullptr;
     dirBox_ = nullptr;
     dirField_ = nullptr;
     statusLabel_ = nullptr;
@@ -436,22 +448,74 @@ void SettingsWindow::rebuildUI() {
         setStatusMsg(sc::core::I18n::get()->get("setting.langChangedEn"), 0x52C41AFF);
     });
 
+    // Row 4: Stop-recording hotkey
+    float y4 = 178.f;
+    auto* stopHkLabel = body->makeChild<sc::ui::Label>();
+    stopHkLabel->setText(i18n->get("about.stopHotkey"));
+    stopHkLabel->setFontSize(13.f);
+    stopHkLabel->setPosition(20.f, y4 + 4.f);
+    stopHkLabel->setSize(110.f, 24.f);
+
+    stopHotkeyField_ = body->makeChild<sc::ui::WidgetNode>();
+    stopHotkeyField_->setPosition(130.f, y4);
+    stopHotkeyField_->setSize(150.f, 28.f);
+    stopHotkeyField_->setBg(0xFAFAFAFF);
+    stopHotkeyField_->setBorder(1.f, 0xCCCCCCFF);
+    stopHotkeyField_->setBorderRadius(4.f);
+
+    stopHotkeyBox_ = stopHotkeyField_->makeChild<sc::ui::TextBox>();
+    stopHotkeyBox_->setPosition(6.f, 4.f);
+    stopHotkeyBox_->setSize(138.f, 20.f);
+    stopHotkeyBox_->setFontSize(13.f);
+    stopHotkeyBox_->setColor(0x222222FF);
+    stopHotkeyBox_->setCaretColor(0x1677FFFF);
+    stopHotkeyBox_->setText(cfg->getShortcutKey("stopVideo"));
+
+    auto* applyStopBtn = body->makeChild<sc::ui::Button>();
+    applyStopBtn->setText(i18n->get("save.save"));
+    applyStopBtn->setFontSize(12.f);
+    applyStopBtn->setPosition(290.f, y4);
+    applyStopBtn->setSize(56.f, 28.f);
+    applyStopBtn->setJustifyContent(sc::ui::Justify::Center);
+    applyStopBtn->setAlignItems(sc::ui::Align::Center);
+    applyStopBtn->setBg(0x1677FFFF);
+    applyStopBtn->setColor(0xFFFFFFFF);
+    applyStopBtn->setBorderRadius(4.f);
+    applyStopBtn->hoverBgColor = 0x4096FFFF;
+    applyStopBtn->onClick.add([this](sc::ui::Button*) {
+        if (stopHotkeyBox_) applyStopHotkey(stopHotkeyBox_->getText());
+    });
+
+    auto* resetStopBtn = body->makeChild<sc::ui::Button>();
+    resetStopBtn->setText(i18n->get("setting.reset"));
+    resetStopBtn->setFontSize(12.f);
+    resetStopBtn->setPosition(354.f, y4);
+    resetStopBtn->setSize(50.f, 28.f);
+    resetStopBtn->setJustifyContent(sc::ui::Justify::Center);
+    resetStopBtn->setAlignItems(sc::ui::Align::Center);
+    resetStopBtn->setBg(0xF0F0F0FF);
+    resetStopBtn->setColor(0x555555FF);
+    resetStopBtn->setBorder(1.f, 0xD9D9D9FF);
+    resetStopBtn->setBorderRadius(4.f);
+    resetStopBtn->hoverBgColor = 0xE0E0E0FF;
+    resetStopBtn->onClick.add([this](sc::ui::Button*) { resetStopHotkey(); });
+
     // Status Message Label
     statusLabel_ = body->makeChild<sc::ui::Label>();
     statusLabel_->setText("");
     statusLabel_->setFontSize(12.f);
-    statusLabel_->setPosition(20.f, 178.f);
+    statusLabel_->setPosition(20.f, 214.f);
     statusLabel_->setSize(420.f, 22.f);
     statusLabel_->setColor(0x52C41AFF);
 
     // Divider
     auto* divider2 = body->makeChild<sc::ui::WidgetNode>();
     divider2->setBg(0xE8E8E8FF);
-    divider2->setPosition(20.f, 206.f);
+    divider2->setPosition(20.f, 242.f);
     divider2->setSize(420.f, 1.f);
 
-    // Row 4: About & author info
-    float y4 = 216.f;
+    // Row 5: About & author info
+    y4 = 252.f;
     auto* verLabel = body->makeChild<sc::ui::Label>();
     verLabel->setText(i18n->get("about.version") + " " + SC_APP_VERSION + " (Linux x86_64)");
     verLabel->setFontSize(12.f);
@@ -509,6 +573,12 @@ void SettingsWindow::onMouseDown(const core::PointF& pos, bool right) {
         fieldPressing_ = true;
         pressBox_ = hotkeyBox_;
         refresh();
+    } else if (stopHotkeyBox_ && (hit == stopHotkeyBox_ || hit == stopHotkeyField_)) {
+        focusField(stopHotkeyBox_);
+        stopHotkeyBox_->setCaretByte(stopHotkeyBox_->caretIndexFromX(pos.x, dpi));
+        fieldPressing_ = true;
+        pressBox_ = stopHotkeyBox_;
+        refresh();
     } else if (dirBox_ && (hit == dirBox_ || hit == dirField_)) {
         focusField(dirBox_);
         dirBox_->setCaretByte(dirBox_->caretIndexFromX(pos.x, dpi));
@@ -518,6 +588,7 @@ void SettingsWindow::onMouseDown(const core::PointF& pos, bool right) {
     } else if (!dynamic_cast<sc::ui::Button*>(hit)) {
         if (dirBox_ && dirBox_->isFocused) applyDirChanges();
         if (hotkeyBox_) hotkeyBox_->blur();
+        if (stopHotkeyBox_) stopHotkeyBox_->blur();
         if (dirBox_) dirBox_->blur();
         refresh();
     }
@@ -564,7 +635,8 @@ void SettingsWindow::onKeyDown(uint32_t key) {
     }
 
     if (key == TAB) {
-        if (hotkeyBox_ && hotkeyBox_->isFocused) focusField(dirBox_);
+        if (hotkeyBox_ && hotkeyBox_->isFocused) focusField(stopHotkeyBox_);
+        else if (stopHotkeyBox_ && stopHotkeyBox_->isFocused) focusField(dirBox_);
         else if (dirBox_ && dirBox_->isFocused) focusField(hotkeyBox_);
         else if (hotkeyBox_) focusField(hotkeyBox_);
         refresh();
@@ -581,9 +653,16 @@ void SettingsWindow::onKeyDown(uint32_t key) {
             applyHotkey(hotkeyBox_->getText());
             return;
         }
+        if (stopHotkeyBox_ && stopHotkeyBox_->isFocused) {
+            applyStopHotkey(stopHotkeyBox_->getText());
+            return;
+        }
     }
 
-    if (hotkeyBox_ && hotkeyBox_->isFocused) {
+    sc::ui::TextBox* hkBox = nullptr;
+    if (hotkeyBox_ && hotkeyBox_->isFocused) hkBox = hotkeyBox_;
+    else if (stopHotkeyBox_ && stopHotkeyBox_->isFocused) hkBox = stopHotkeyBox_;
+    if (hkBox) {
         guint mods = lastKeyModifiers();
         if (isModifierKey(key)) {
             std::string preview;
@@ -593,7 +672,7 @@ void SettingsWindow::onKeyDown(uint32_t key) {
             if ((mods & (GDK_SUPER_MASK | GDK_MOD4_MASK)) || key == GDK_KEY_Super_L || key == GDK_KEY_Super_R) preview += "Super+";
             if (!preview.empty()) {
                 preview += "...";
-                hotkeyBox_->setText(preview);
+                hkBox->setText(preview);
                 refresh();
             }
             return;
@@ -601,7 +680,7 @@ void SettingsWindow::onKeyDown(uint32_t key) {
         constexpr uint32_t BACKSPACE_K = 0xff08;
         constexpr uint32_t DELETE_K = 0xffff;
         if ((key == BACKSPACE_K || key == DELETE_K) && (mods & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK)) == 0) {
-            hotkeyBox_->setText("");
+            hkBox->setText("");
             refresh();
             return;
         }
@@ -613,7 +692,7 @@ void SettingsWindow::onKeyDown(uint32_t key) {
             if (mods & GDK_SHIFT_MASK) combo += "Shift+";
             if (mods & (GDK_SUPER_MASK | GDK_MOD4_MASK)) combo += "Super+";
             combo += kn;
-            hotkeyBox_->setText(combo);
+            hkBox->setText(combo);
             refresh();
             return;
         }
@@ -644,6 +723,7 @@ void SettingsWindow::onKeyDown(uint32_t key) {
 
 void SettingsWindow::onTextInput(const std::string& utf8) {
     if (hotkeyBox_ && hotkeyBox_->isFocused) return;
+    if (stopHotkeyBox_ && stopHotkeyBox_->isFocused) return;
     if (auto* box = focusedField()) {
         box->insertAtCaret(utf8);
         refresh();

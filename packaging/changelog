@@ -1,3 +1,21 @@
+simplescreenshot (1.0.6-1) unstable; urgency=medium
+
+  * Screen recording: snap the recording region to a window or keep a
+    drag-selected region; the selection shows a solid red frame with resize
+    handles.
+  * Screen recording: show a blinking red frame inside a click-through topmost
+    glass shadow ring while recording, leaving the desktop fully usable.
+  * Screen recording: add a configurable global hotkey (default Ctrl+Alt+S) to
+    stop; finish encoding in the background and return to the selection UI
+    with Done / Save / Copy actions.
+  * Settings: manage capture and stop-recording hotkeys together so changing
+    one no longer drops the other.
+  * Release workflow: build GitHub Release notes from the Debian changelog
+    (falling back to commits) instead of empty auto-generated notes.
+  * Documentation: update the project version to 1.0.6.
+
+ -- xinwf <xinwf18@gmail.com>  Sat, 05 Dec 2026 16:32:19 +0800
+
 simplescreenshot (1.0.5-1) unstable; urgency=medium
 
   * OCR: fall back to tesseract when RapidOCR cannot be imported or

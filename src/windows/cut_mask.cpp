@@ -135,7 +135,7 @@ void CutMask::makeLayout() {
     }
 }
 
-void CutMask::paint(gfx::CanvasContext& ctx) {
+void CutMask::paint(gfx::CanvasContext& ctx, const core::ColorRgba& border) {
     if (!hasRect()) return;
     // Based on xland/ScreenCapture CutMask (MIT License): 46% black (0x00000075), NOT 80% black.
     auto dim = core::ColorRgba::fromRgbaHex(0x00000075);
@@ -144,7 +144,7 @@ void CutMask::paint(gfx::CanvasContext& ctx) {
     if (maskRect.left > 0) ctx.fillRect({0, maskRect.top, maskRect.left, maskRect.bottom}, dim);
     if (maskRect.right < width_) ctx.fillRect({maskRect.right, maskRect.top, width_, maskRect.bottom}, dim);
 
-    ctx.strokeRect(maskRect, core::ColorRgba::fromHex(0x1677FF), strokeWidth);
+    ctx.strokeRect(maskRect, border, strokeWidth);
 
     if (showHandles) {
         const float hs = 8.f * dpi_;
@@ -158,11 +158,10 @@ void CutMask::paint(gfx::CanvasContext& ctx) {
             {l, b}, {l, my},
         };
         auto white = core::ColorRgba::fromHex(0xFFFFFF);
-        auto blue = core::ColorRgba::fromHex(0x1677FF);
         for (const auto& p : pts) {
             core::RectF h{p.x - half, p.y - half, p.x + half, p.y + half};
             ctx.fillRect(h, white);
-            ctx.strokeRect(h, blue, dpi_);
+            ctx.strokeRect(h, border, dpi_);
         }
     }
     if (hideLabel || !layout_) return;

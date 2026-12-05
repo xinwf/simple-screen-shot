@@ -6,6 +6,7 @@
 #include "screencapture/core/config_manager.h"
 #include "screencapture/core/i18n.h"
 #include "screencapture/gfx/text_layout.h"
+#include "screencapture/gfx/shadow_mask.h"
 #include "screencapture/platform/clipboard_service.h"
 #include "screencapture/platform/file_dialog.h"
 #include "screencapture/platform/x11_display.h"
@@ -26,79 +27,6 @@ int64_t nowMs() {
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-void drawShadowMask(cairo_t* cr, float sm, float cw, float ch) {
-    // 1. Top edge (linear gradient from outer 0% to inner 60% opacity)
-    cairo_pattern_t* patTop = cairo_pattern_create_linear(0, 0, 0, sm);
-    cairo_pattern_add_color_stop_rgba(patTop, 0.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_pattern_add_color_stop_rgba(patTop, 1.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_set_source(cr, patTop);
-    cairo_rectangle(cr, sm, 0, cw, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patTop);
-
-    // 2. Bottom edge
-    cairo_pattern_t* patBottom = cairo_pattern_create_linear(0, sm + ch, 0, sm + ch + sm);
-    cairo_pattern_add_color_stop_rgba(patBottom, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patBottom, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patBottom);
-    cairo_rectangle(cr, sm, sm + ch, cw, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patBottom);
-
-    // 3. Left edge
-    cairo_pattern_t* patLeft = cairo_pattern_create_linear(0, 0, sm, 0);
-    cairo_pattern_add_color_stop_rgba(patLeft, 0.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_pattern_add_color_stop_rgba(patLeft, 1.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_set_source(cr, patLeft);
-    cairo_rectangle(cr, 0, sm, sm, ch);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patLeft);
-
-    // 4. Right edge
-    cairo_pattern_t* patRight = cairo_pattern_create_linear(sm + cw, 0, sm + cw + sm, 0);
-    cairo_pattern_add_color_stop_rgba(patRight, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patRight, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patRight);
-    cairo_rectangle(cr, sm + cw, sm, sm, ch);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patRight);
-
-    // 5. Top-Left corner (radial gradient centered at inner corner (sm, sm))
-    cairo_pattern_t* patTL = cairo_pattern_create_radial(sm, sm, 0, sm, sm, sm);
-    cairo_pattern_add_color_stop_rgba(patTL, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patTL, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patTL);
-    cairo_rectangle(cr, 0, 0, sm, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patTL);
-
-    // 6. Top-Right corner
-    cairo_pattern_t* patTR = cairo_pattern_create_radial(sm + cw, sm, 0, sm + cw, sm, sm);
-    cairo_pattern_add_color_stop_rgba(patTR, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patTR, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patTR);
-    cairo_rectangle(cr, sm + cw, 0, sm, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patTR);
-
-    // 7. Bottom-Left corner
-    cairo_pattern_t* patBL = cairo_pattern_create_radial(sm, sm + ch, 0, sm, sm + ch, sm);
-    cairo_pattern_add_color_stop_rgba(patBL, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patBL, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patBL);
-    cairo_rectangle(cr, 0, sm + ch, sm, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patBL);
-
-    // 8. Bottom-Right corner
-    cairo_pattern_t* patBR = cairo_pattern_create_radial(sm + cw, sm + ch, 0, sm + cw, sm + ch, sm);
-    cairo_pattern_add_color_stop_rgba(patBR, 0.0, 0.0, 0.0, 0.0, 0.6);
-    cairo_pattern_add_color_stop_rgba(patBR, 1.0, 0.0, 0.0, 0.0, 0.0);
-    cairo_set_source(cr, patBR);
-    cairo_rectangle(cr, sm + cw, sm + ch, sm, sm);
-    cairo_fill(cr);
-    cairo_pattern_destroy(patBR);
-}
 } // namespace
 
 std::vector<std::unique_ptr<PinWindow>>& PinWindow::windows() { return pinWindows; }
@@ -259,7 +187,7 @@ void PinWindow::onPaint(gfx::CanvasContext& ctx) {
     float ch = height - 2.f * sm;
 
     if (!inPlaceAnnotate_ && sm > 0.f) {
-        drawShadowMask(ctx.native(), sm, cw, ch);
+        sc::gfx::drawShadowMask(ctx.native(), sm, cw, ch);
     }
 
     ctx.save();

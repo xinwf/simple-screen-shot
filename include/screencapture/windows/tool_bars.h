@@ -86,12 +86,15 @@ class ToolVideo : public ToolBarBase {
 public:
     void onCreated() override;
     void showRecording(bool recording);
+    void showFinished();
     void setTimerText(const std::string& text);
+    void setWindowPick(bool active);
 
     bool isMp4() const noexcept { return formatIndex_ == 0; }
     bool useSpeaker() const noexcept { return useSpeaker_; }
     bool useMic() const noexcept { return useMic_; }
     bool isRecordingState() const noexcept { return recording_; }
+    bool isWindowPicking() const noexcept { return pickingWindow_; }
 
 private:
     void rebuildSettingBar();
@@ -101,11 +104,13 @@ private:
     sc::ui::Button* btnGif_{nullptr};
     sc::ui::Button* btnSpeaker_{nullptr};
     sc::ui::Button* btnMic_{nullptr};
+    sc::ui::Button* btnWindow_{nullptr};
     sc::ui::Label* timerLabel_{nullptr};
     int formatIndex_{0}; // 0 = MP4, 1 = GIF
     bool useSpeaker_{true};
     bool useMic_{false};
     bool recording_{false};
+    bool pickingWindow_{false};
 };
 
 } // namespace sc::windows

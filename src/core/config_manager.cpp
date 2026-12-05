@@ -38,7 +38,7 @@ void ConfigManager::init() {
     obj_ = std::make_unique<nlohmann::json>();
     *obj_ = {
         {"common", {{"autoStart", false}, {"language", "zh-CN"}}},
-        {"shortcutKey", {{"cap", "Ctrl+Alt+A"}}},
+        {"shortcutKey", {{"cap", "Ctrl+Alt+A"}, {"stopVideo", "Ctrl+Alt+S"}}},
     };
 
     std::ifstream ifs(configPath_);

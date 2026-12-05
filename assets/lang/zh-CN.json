@@ -69,6 +69,11 @@
     "recordSystem": "录制系统声音",
     "recordMic": "录制麦克风声音",
     "startRecord": "开始录制",
+    "selectWindow": "选择窗口",
+    "selectWindowTip": "点击后，在想录制的窗口上单击即可自动框选",
+    "frameHint": "{key} 停止录制",
+    "finished": "录制完成",
+    "finish": "完成",
     "exit": "退出",
     "stopClipboard": "停止录制，并保存到剪切板",
     "stopFile": "停止录制，并保存到文件",
@@ -90,6 +95,7 @@
     "hotkeyUpdated": "快捷键已更新并生效！",
     "hotkeyFail": "快捷键注册失败（格式错误或冲突）",
     "hotkeyReset": "已恢复默认快捷键 Ctrl+Alt+A",
+    "stopHotkeyReset": "已恢复默认停止录屏快捷键 Ctrl+Alt+S",
     "hotkeyPrompt": "请按下快捷键组合直接录制（如 Ctrl+Alt+A）",
     "langChangedZh": "语言已切换为中文 (简体)",
     "langChangedEn": "Language changed to English"
@@ -100,7 +106,8 @@
     "copySuccess": "复制成功",
     "sysTip": "系统提示",
     "language": "界面语言：",
-    "hotkey": "截图快捷键："
+    "hotkey": "截图快捷键：",
+    "stopHotkey": "停止录屏快捷键："
   },
   "shortcut": {
     "cap": "启动应用：",

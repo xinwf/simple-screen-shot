@@ -1,8 +1,9 @@
 name: Release
 
 # 推送 v* tag 自动构建 deb 并发布 GitHub Release:
-#   git tag v1.0.3 && git push origin v1.0.3
+#   git tag v1.0.6 && git push origin v1.0.6
 # tag 中的版本号必须与 CMakeLists.txt 的 project(... VERSION ...) 一致。
+# Release 说明取自 packaging/changelog 中对应版本的条目,缺失时回退到提交列表。
 on:
   push:
     tags: [ 'v*' ]
@@ -71,15 +72,67 @@ jobs:
     needs: build-deb
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 需要 tag 列表与 packaging/changelog 来生成发布说明
+
       - name: Download package
         uses: actions/download-artifact@v4
         with:
           name: release-deb
 
+      - name: Generate release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          VERSION="${TAG#v}"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          SECTION="$RUNNER_TEMP/changelog-section.md"
+
+          # 优先使用 Debian changelog 中当前版本的条目(去掉 Debian 前缀空格)。
+          awk -v want="$VERSION" '
+            index($0, "simplescreenshot (" want ")") == 1 ||
+            index($0, "simplescreenshot (" want "-") == 1 { grab=1; next }
+            grab && /^simplescreenshot \(/ { if (inbullet) print "- " bullet; exit }
+            grab && /^ -- / { if (inbullet) print "- " bullet; exit }
+            grab && /^  \* / {
+              if (inbullet) print "- " bullet;
+              bullet = $0; sub(/^  \* /, "", bullet); inbullet = 1; next
+            }
+            grab && inbullet && /^[[:space:]]+/ {
+              line = $0; sub(/^[[:space:]]+/, "", line); bullet = bullet " " line; next
+            }
+            grab && inbullet { print "- " bullet; bullet = ""; inbullet = 0 }
+            END { if (inbullet) print "- " bullet }
+          ' packaging/changelog > "$SECTION"
+
+          PREV_TAG="$(git tag --merged "$TAG" --sort=-v:refname | grep -vx "$TAG" | head -n1 || true)"
+          {
+            echo "本次更新："
+            if [ -s "$SECTION" ]; then
+              cat "$SECTION"
+            else
+              # changelog 缺条目时至少列出本次 tag 的提交,避免空的 Release 说明。
+              if [ -n "$PREV_TAG" ]; then
+                git log --no-merges --pretty=format:'- %s (%h)' "$PREV_TAG..$TAG"
+              else
+                git log --no-merges --pretty=format:'- %s (%h)'
+              fi
+              echo
+            fi
+            echo
+            if [ -n "$PREV_TAG" ]; then
+              echo "**Full Changelog**: https://github.com/$GH_REPO/compare/$PREV_TAG...$TAG"
+            fi
+          } > "$NOTES"
+          cat "$NOTES"
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           # v1.2.0-rc1 / v1.2.0-beta1 之类带后缀的 tag 标记为预发布
@@ -88,9 +141,11 @@ jobs:
             *-*) PRERELEASE="--prerelease" ;;
           esac
           TITLE="SimpleScreenShot ${TAG#v}"
+          NOTES="$RUNNER_TEMP/release-notes.md"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release 已存在,仅覆盖上传产物"
+            echo "Release 已存在,更新说明并覆盖上传产物"
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"
             gh release upload "$TAG" --clobber ./*.deb
           else
-            gh release create "$TAG" --title "$TITLE" --generate-notes $PRERELEASE ./*.deb
+            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES" $PRERELEASE ./*.deb
           fi

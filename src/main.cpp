@@ -1,6 +1,7 @@
 #include "screencapture/core/app_context.h"
 #include "screencapture/core/config_manager.h"
 #include "screencapture/core/i18n.h"
+#include "screencapture/core/hotkey_manager.h"
 #include "screencapture/core/types.h"
 #include "screencapture/gfx/text_layout.h"
 #include "screencapture/platform/x11_display.h"
@@ -146,12 +147,9 @@ int main(int argc, char** argv) {
     checkWaylandSession();
     checkOcrEngine();
 
-    // Global capture hotkey.
-    auto* shortcuts = platform::GlobalShortcut::get();
-    shortcuts->init();
-    shortcuts->registerHotkey(core::ConfigManager::get()->getShortcutKey("cap"), []() {
-        if (!windows::CaptureWindow::hasWindow()) windows::CaptureWindow::init();
-    });
+    // Global hotkeys: start capture and stop an in-progress recording.
+    platform::GlobalShortcut::get()->init();
+    core::HotkeyManager::registerAll();
 
     const bool autoQuit = app->autoQuit();
     const std::string enter = app->enterMode();

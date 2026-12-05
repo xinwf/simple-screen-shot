@@ -431,6 +431,7 @@ void ToolVideo::onCreated() {
 
 void ToolVideo::rebuildSettingBar() {
     recording_ = false;
+    pickingWindow_ = false;
     timerLabel_ = nullptr;
     body->children.clear();
     resetHoverTracking(); // old buttons are freed; drop dangling hover pointers
@@ -475,11 +476,17 @@ void ToolVideo::rebuildSettingBar() {
 
     addSeparator();
 
+    // Click a window to snap the recording region to it (drag-select still works).
+    btnWindow_ = addButton("window", sc::core::I18n::get()->get("video.selectWindow"),
+                           sc::core::I18n::get()->get("video.selectWindowTip"), 46.f, false);
+
+    addSeparator();
+
     addButton("start", "\uE660", sc::core::I18n::get()->get("video.startRecord"));
     addButton("close", "\uE62D", sc::core::I18n::get()->get("video.exit"));
 
     updateToggleStyles();
-    resize(static_cast<uint32_t>(std::lround(214.f * dpi)),
+    resize(static_cast<uint32_t>(std::lround(268.f * dpi)),
            static_cast<uint32_t>(std::lround(32.f * dpi)));
 }
 
@@ -500,6 +507,7 @@ void ToolVideo::updateToggleStyles() {
     apply(btnGif_, formatIndex_ == 1);
     apply(btnSpeaker_, formatIndex_ == 0 && useSpeaker_);
     apply(btnMic_, formatIndex_ == 0 && useMic_);
+    apply(btnWindow_, pickingWindow_);
     refresh();
 }
 
@@ -531,6 +539,38 @@ void ToolVideo::showRecording(bool recording) {
     addButton("save", "\uE608", sc::core::I18n::get()->get("video.stopFile"));
     addButton("clipboard", "\uE6AD", sc::core::I18n::get()->get("video.stopClipboard"));
     resize(static_cast<uint32_t>(std::lround(209.f * dpi)),
+           static_cast<uint32_t>(std::lround(32.f * dpi)));
+}
+
+void ToolVideo::setWindowPick(bool active) {
+    if (pickingWindow_ == active) return;
+    pickingWindow_ = active;
+    updateToggleStyles();
+}
+
+void ToolVideo::showFinished() {
+    recording_ = false;
+    timerLabel_ = nullptr;
+    btnWindow_ = nullptr;
+    body->children.clear();
+    resetHoverTracking();
+    body->setBg(0xFFFFFFFF);
+    body->setBorder(1.f, 0xA8A8A8FF);
+    body->setFlexDirection(FlexDirection::Row);
+    body->setAlignItems(Align::Center);
+
+    auto* doneLabel = body->makeChild<Label>();
+    doneLabel->setText(sc::core::I18n::get()->get("video.finished"));
+    doneLabel->setFontSize(12.f);
+    doneLabel->setSize(76.f, 30.f);
+    doneLabel->setJustifyContent(Justify::Center);
+    doneLabel->setAlignItems(Align::Center);
+    addSeparator();
+    addButton("finish", sc::core::I18n::get()->get("video.finish"),
+              sc::core::I18n::get()->get("video.finish"), 46.f, false);
+    addButton("save", "\uE608", sc::core::I18n::get()->get("video.stopFile"));
+    addButton("clipboard", "\uE6AD", sc::core::I18n::get()->get("video.stopClipboard"));
+    resize(static_cast<uint32_t>(std::lround(200.f * dpi)),
            static_cast<uint32_t>(std::lround(32.f * dpi)));
 }
 

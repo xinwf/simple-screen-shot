@@ -72,7 +72,8 @@ public:
         setString("common", "saveDir", path);
     }
     std::string getShortcutKey(const std::string& name = "cap") const {
-        return getString("shortcutKey", name, "Ctrl+Alt+A");
+        return getString("shortcutKey", name,
+                         name == "stopVideo" ? "Ctrl+Alt+S" : "Ctrl+Alt+A");
     }
     void setShortcutKey(const std::string& name, const std::string& value) {
         setString("shortcutKey", name, value);
