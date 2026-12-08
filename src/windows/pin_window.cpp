@@ -99,9 +99,16 @@ void PinWindow::onCreated() {
             history_->redo();
             refresh();
         } else if (id == "pin") {
+            // detachToDesktopPin() may close this window (and its toolbar,
+            // which owns this callback) via CaptureWindow::closeAll().
+            // Return before the trailing grabKeyboardFocus().
             detachToDesktopPin();
+            return;
         } else if (id == "close") {
+            // close() destroys the toolbar widget that is dispatching this
+            // onClick callback; do not touch `this` afterwards.
             close();
+            return;
         } else if (id == "save") {
             saveToFile();  // opens the save dialog
         } else if (id == "clipboard") {
@@ -540,8 +547,25 @@ void PinWindow::onDestroy() {
     if (editingText_) editingText_->finishEdit();
     shapeHover_ = nullptr;
     newShape_ = nullptr;
-    if (toolSub_) { toolSub_->close(); toolSub_.reset(); }
-    if (toolMain_) { toolMain_->close(); toolMain_.reset(); }
+
+    // Toolbars can be the very widgets whose button callbacks are still on
+    // the GTK dispatch stack (e.g. this window's "close" button). Destroying
+    // them synchronously frees the std::function currently executing and
+    // leaves the event dispatch running into freed BaseWindows. Detach their
+    // callbacks now, hide them, and defer close()/reset() to the next idle,
+    // mirroring CaptureWindow::onDestroy().
+    if (toolSub_) {
+        toolSub_->onStyleChanged = nullptr;
+        toolSub_->onKeyDownEvent.clear();
+        toolSub_->onTextInputEvent.clear();
+        toolSub_->hide();
+    }
+    if (toolMain_) {
+        toolMain_->onAction = nullptr;
+        toolMain_->onKeyDownEvent.clear();
+        toolMain_->onTextInputEvent.clear();
+        toolMain_->hide();
+    }
 
     bool wasInPlace = inPlaceAnnotate_;
     inPlaceAnnotate_ = false;
@@ -553,7 +577,12 @@ void PinWindow::onDestroy() {
     sc::core::AppContext::get()->postTask([self]() {
         auto it = std::find_if(pinWindows.begin(), pinWindows.end(),
             [self](const std::unique_ptr<PinWindow>& p) { return p.get() == self; });
-        if (it != pinWindows.end()) pinWindows.erase(it);
+        if (it != pinWindows.end()) {
+            // Destroy toolbars here, off the button's GTK dispatch stack.
+            if (self->toolSub_) { self->toolSub_->close(); self->toolSub_.reset(); }
+            if (self->toolMain_) { self->toolMain_->close(); self->toolMain_.reset(); }
+            pinWindows.erase(it);
+        }
         if (pinWindows.empty() && !CaptureWindow::hasWindow() &&
             sc::core::AppContext::get()->autoQuit()) {
             g_timeout_add(180, +[](gpointer) -> gboolean {

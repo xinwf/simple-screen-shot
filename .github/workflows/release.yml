@@ -1,7 +1,7 @@
 name: Release
 
 # 推送 v* tag 自动构建 deb 并发布 GitHub Release:
-#   git tag v1.0.6 && git push origin v1.0.6
+#   git tag v1.0.7 && git push origin v1.0.7
 # tag 中的版本号必须与 CMakeLists.txt 的 project(... VERSION ...) 一致。
 # Release 说明取自 packaging/changelog 中对应版本的条目,缺失时回退到提交列表。
 on:

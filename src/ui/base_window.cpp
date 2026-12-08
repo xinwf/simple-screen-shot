@@ -5,6 +5,12 @@
 #include <cstring>
 #include <cmath>
 #include <tuple>
+#include <cstdint>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdio>
+#include <ctime>
 
 namespace sc::ui {
 
@@ -48,6 +54,31 @@ gboolean timerDispatch(gpointer data) {
     auto* p = static_cast<std::pair<BaseWindow*, uint32_t>*>(data);
     p->first->onTimerFired(p->second, p);
     return G_SOURCE_REMOVE;
+}
+
+void logGrabFocus(BaseWindow* self, const char* tag) {
+    constexpr const char* kPath = "/tmp/screencapture_grabfocus.log";
+    static int fd = ::open(kPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+
+    char header[192];
+    const auto t = std::time(nullptr);
+    struct tm tm{};
+    localtime_r(&t, &tm);
+    const int n = std::snprintf(header, sizeof(header),
+        "[%04d-%02d-%02d %02d:%02d:%02d] pid=%ld tag=%s this=%p\n",
+        tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec,
+        static_cast<long>(::getpid()), tag, static_cast<const void*>(self));
+    if (n > 0) {
+        const ssize_t ignored = ::write(fd, header, static_cast<size_t>(n));
+        (void)ignored;
+    }
+
+    void* frames[24];
+    const int count = ::backtrace(frames, 24);
+    ::backtrace_symbols_fd(frames, count, fd);
+    const ssize_t ignored = ::write(fd, "\n", 1);
+    (void)ignored;
 }
 } // namespace
 
@@ -215,6 +246,7 @@ void BaseWindow::relocateWindow(int nx, int ny, int nw, int nh) {
 }
 
 void BaseWindow::grabKeyboardFocus() {
+    logGrabFocus(this, reinterpret_cast<uintptr_t>(this) < 0x10000 ? "SUSPICIOUS" : "ok");
     if (!window_ || !gtk_widget_get_realized(window_)) return;
     Display* dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
     Window xw = GDK_WINDOW_XID(gtk_widget_get_window(window_));

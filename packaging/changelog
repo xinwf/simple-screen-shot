@@ -1,3 +1,16 @@
+simplescreenshot (1.0.7-1) unstable; urgency=medium
+
+  * Crash fix: clicking the pin/close button on an annotated image could
+    destroy the toolbar while its button callback was still on the GTK
+    dispatch stack, leaving a dangling BaseWindow and causing SIGSEGV.
+    Close/pin actions now return immediately and toolbar destruction is
+    deferred to the next idle, after detaching their callbacks.
+  * Diagnostics: log grabKeyboardFocus() calls (pointer + backtrace) to
+    /tmp/screencapture_grabfocus.log for investigating focus-related crashes.
+  * Documentation and packaging: update the project version to 1.0.7.
+
+ -- xinwf <xinwf18@gmail.com>  Tue, 08 Dec 2026 20:53:02 +0800
+
 simplescreenshot (1.0.6-1) unstable; urgency=medium
 
   * Screen recording: snap the recording region to a window or keep a
