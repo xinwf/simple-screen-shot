@@ -17,11 +17,15 @@ jobs:
     # 强制 debconf 非交互(按默认值 UTC 安装)
     env:
       DEBIAN_FRONTEND: noninteractive
-    # 矩阵对应发布基线(双平台可编译是硬要求):
-    #  - ubuntu:20.04 容器(gcc9/cmake3.16):最老支持平台,发布 deb 在同环境构建
-    #  - ubuntu-24.04 托管 runner:与 Mint 22.3 同为 Ubuntu 24.04 (noble) 基线
+    # 矩阵对应发布基线(各平台可编译是硬要求):
+    #  - ubuntu:20.04 容器(gcc9/cmake3.16):最老支持平台(glibc 2.31)
+    #  - ubuntu:22.04 容器(gcc11/cmake3.22):Ubuntu 22.04 基线(glibc 2.35)
+    #  - ubuntu-24.04 托管 runner:Ubuntu 24.04 (noble) 基线(glibc 2.39)
+    #  - ubuntu:26.04 容器:Ubuntu 26.04 (resolute) 基线。24.10 起
+    #    libgtk-3-0/libglib2.0-0 等运行时库改名为 *t64,20.04 构建的包在
+    #    26.04 上依赖无法满足,必须在 26.04 环境单独构建
     # 注意:不要用 ubuntu-20.04/22.04 托管 runner(已被 GitHub 退役),
-    # 也不要用 ubuntu-latest(正在迁移到 26.04,不受我们支持)。
+    # 也不要用 ubuntu-latest(正在迁移到 26.04,基线不明确)。
     strategy:
       fail-fast: false
       matrix:
@@ -29,9 +33,15 @@ jobs:
           - id: ubuntu20-04
             os: ubuntu-24.04
             container: ubuntu:20.04
+          - id: ubuntu22-04
+            os: ubuntu-24.04
+            container: ubuntu:22.04
           - id: ubuntu24-04
             os: ubuntu-24.04
             container: ""
+          - id: ubuntu26-04
+            os: ubuntu-24.04
+            container: ubuntu:26.04
 
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}

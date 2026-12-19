@@ -1,4 +1,7 @@
-cmake_minimum_required(VERSION 3.16)
+# Upper bound keeps new policies enabled on CMake 4.x (which dropped
+# compatibility with < 3.5 and warns otherwise) while still configuring with
+# the 3.16 shipped by the Ubuntu 20.04 build baseline.
+cmake_minimum_required(VERSION 3.16...4.2)
 project(SimpleScreenShot VERSION 1.0.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -196,7 +199,26 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 # Debian package revision: bump whenever the packaged content changes
 # (features, icons, docs, install layout) so apt treats it as an upgrade of
 # the same upstream version instead of skipping an identical package.
-set(CPACK_DEBIAN_PACKAGE_RELEASE "1")
+# Revision 2 covers the packaging/release-only change described in
+# packaging/changelog (upstream version stays 1.0.7).
+#
+# The Depends list of a package is generated from the build host
+# (dpkg-shlibdeps), and Ubuntu renamed many runtime libraries in the 24.10
+# time_t transition (libgtk-3-0 -> libgtk-3-0t64, libglib2.0-0 ->
+# libglib2.0-0t64, ...). A package built on the 20.04 baseline therefore has
+# unsatisfiable dependencies on 26.04, so each supported baseline is built and
+# published separately. SC_PACKAGE_DISTRO only tags that build in the package
+# revision (and thus in the file name); empty keeps the historical name:
+#   simplescreenshot_<ver>-2_amd64.deb             (default, 20.04 baseline)
+#   simplescreenshot_<ver>-2ubuntu26.04_amd64.deb  (-DSC_PACKAGE_DISTRO=ubuntu26.04)
+set(SC_PACKAGE_DISTRO "" CACHE STRING
+    "Distribution tag appended to the Debian package revision, e.g. ubuntu26.04 (empty: no tag)")
+if(SC_PACKAGE_DISTRO AND NOT SC_PACKAGE_DISTRO MATCHES "^[A-Za-z0-9.+~]+$")
+    message(FATAL_ERROR
+        "SC_PACKAGE_DISTRO='${SC_PACKAGE_DISTRO}' is not a valid Debian revision part "
+        "(allowed: letters, digits, '.', '+', '~')")
+endif()
+set(CPACK_DEBIAN_PACKAGE_RELEASE "2${SC_PACKAGE_DISTRO}")
 set(CPACK_STRIP_FILES ON)
 # Debian-standard directory permissions (lintian: non-standard-dir-perm).
 set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS

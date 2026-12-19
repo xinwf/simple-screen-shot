@@ -13,11 +13,30 @@ permissions:
 
 jobs:
   build-deb:
-    # 在最老支持平台 Ubuntu 20.04 容器中构建:产物链接 focal 的 glibc,
-    # 配合 -static-libgcc/-static-libstdc++,可同时运行于
-    # Ubuntu 20.04 与 Mint 22.3(Ubuntu 24.04 基线)。
+    # 一次发布四个基线,各自在最老支持环境构建:
+    #  - ubuntu:20.04 / 22.04 / 24.04:对应 glibc 2.31 / 2.35 / 2.39,运行时库
+    #    仍为 libgtk-3-0、libglib2.0-0;
+    #  - ubuntu:26.04:Ubuntu 24.10 起这些运行时库改名为 *t64,20.04 构建的包
+    #    在 26.04 上依赖无法满足,必须在 26.04 单独构建。
+    # 四个包内容相同,仅 Debian 修订号带发行版标记以便区分文件名。
     runs-on: ubuntu-24.04
-    container: ubuntu:20.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: ubuntu20-04
+            container: ubuntu:20.04
+            distro: ubuntu20.04
+          - id: ubuntu22-04
+            container: ubuntu:22.04
+            distro: ubuntu22.04
+          - id: ubuntu24-04
+            container: ubuntu:24.04
+            distro: ubuntu24.04
+          - id: ubuntu26-04
+            container: ubuntu:26.04
+            distro: ubuntu26.04
+    container: ${{ matrix.container }}
     # 安装 tzdata 等包会弹交互式时区选择,CI 无终端会永久卡住,
     # 强制 debconf 非交互(按默认值 UTC 安装)
     env:
@@ -50,7 +69,8 @@ jobs:
 
       - name: Configure and build
         run: |
-          cmake -S . -B build-deb -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build-deb -DCMAKE_BUILD_TYPE=Release \
+            -DSC_PACKAGE_DISTRO=${{ matrix.distro }}
           cmake --build build-deb -j"$(nproc)"
 
       - name: Run tests
@@ -59,12 +79,12 @@ jobs:
           ctest --output-on-failure
 
       - name: Build Debian package
-        run: ./build-deb.sh
+        run: ./build-deb.sh --distro ${{ matrix.distro }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-deb
+          name: release-deb-${{ matrix.id }}
           path: build-deb/*.deb
           retention-days: 3
 
@@ -77,10 +97,12 @@ jobs:
         with:
           fetch-depth: 0   # 需要 tag 列表与 packaging/changelog 来生成发布说明
 
-      - name: Download package
+      - name: Download packages
         uses: actions/download-artifact@v4
         with:
-          name: release-deb
+          pattern: release-deb-*
+          merge-multiple: true
+          path: dist
 
       - name: Generate release notes
         env:
@@ -127,6 +149,24 @@ jobs:
             if [ -n "$PREV_TAG" ]; then
               echo "**Full Changelog**: https://github.com/$GH_REPO/compare/$PREV_TAG...$TAG"
             fi
+            echo
+            echo "### 安装包选择"
+            echo
+            echo "| 适用系统 | 安装包 |"
+            echo "| --- | --- |"
+            for f in dist/*.deb; do
+              base="$(basename "$f")"
+              case "$base" in
+                *ubuntu26.04*) os="Ubuntu 26.04 / Linux Mint 27" ;;
+                *ubuntu24.04*) os="Ubuntu 24.04 / Linux Mint 22.x" ;;
+                *ubuntu22.04*) os="Ubuntu 22.04 / Linux Mint 21.x" ;;
+                *ubuntu20.04*) os="Ubuntu 20.04 / Linux Mint 20.x" ;;
+                *) os="通用（Ubuntu 20.04 基线）" ;;
+              esac
+              echo "| $os | \`$base\` |"
+            done
+            echo
+            echo "四个安装包内容相同，但依赖按各自发行版基线生成（Ubuntu 24.10 起运行时库改名为 *t64），请按系统选择；安装：\`sudo apt install ./<安装包>.deb\`"
           } > "$NOTES"
           cat "$NOTES"
 
@@ -145,7 +185,13 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release 已存在,更新说明并覆盖上传产物"
             gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"
-            gh release upload "$TAG" --clobber ./*.deb
+            # 先移除历史 deb(例如上一轮的 1.0.7-1),避免与本次发布的四个包混在一起
+            gh release view "$TAG" --json assets --jq '.assets[].name' \
+              | grep '\.deb$' \
+              | while read -r asset; do
+                  gh release delete-asset "$TAG" "$asset" --yes
+                done || true
+            gh release upload "$TAG" --clobber ./dist/*.deb
           else
-            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES" $PRERELEASE ./*.deb
+            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES" $PRERELEASE ./dist/*.deb
           fi

@@ -1,3 +1,22 @@
+simplescreenshot (1.0.7-2) unstable; urgency=medium
+
+  * 打包：新增 Ubuntu 26.04 支持。Ubuntu 24.10 起 libgtk-3-0、libglib2.0-0
+    等运行时库改名为 *t64，此前在 Ubuntu 20.04 基线上构建的 deb 在
+    Ubuntu 26.04 上依赖无法满足；现在改为在目标基线环境中分别构建安装包。
+  * 发布流程：GitHub Release 同时发布 Ubuntu 20.04、22.04、24.04、26.04
+    四个 amd64 安装包，文件名以发行版标记区分（例如
+    simplescreenshot_1.0.7-2ubuntu26.04_amd64.deb），发布说明自动附带
+    “安装包选择”对照表。
+  * 打包脚本：build-deb.sh 新增 --distro <标记> 参数；CMake 新增
+    SC_PACKAGE_DISTRO 缓存变量，仅影响 deb 的 Debian 修订号与文件名，
+    不带参数时行为与原来完全一致。
+  * 构建：兼容 CMake 4.x（cmake_minimum_required 声明版本上界）与 GCC 15，
+    Ubuntu 20.04 的 CMake 3.16 / GCC 9 基线仍可正常构建。
+  * 文档：README 补充各发行版安装包的选择与安装方法。本次不涉及功能与缺陷修复，
+    上游版本保持 1.0.7，仅提升 Debian 修订号至 1.0.7-2。
+
+ -- xinwf <xinwf18@gmail.com>  Sat, 19 Dec 2026 10:40:00 +0800
+
 simplescreenshot (1.0.7-1) unstable; urgency=medium
 
   * Crash fix: clicking the pin/close button on an annotated image could

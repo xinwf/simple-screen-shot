@@ -45,7 +45,7 @@
 - **友好的长截图**：框选滚动区域后，程序自动滚动、逐帧对齐拼接、自动消除边缘缝隙，滚动到底自动完成，轻松得到无缝完整长图。
 - **桌面贴图**：截图片段一键钉在桌面置顶显示，滚轮无级缩放、自由拖动，还可在贴图上二次标注。
 - **更多贴心细节**：托盘 3/5/10 秒延时截屏、鼠标位置取色与坐标复制、显示器热插拔感知、中英双语界面、配置原子写盘保护。
-- **桌面兼容**：原生适配 Ubuntu 20.04/22.04/24.04（GNOME AppIndicator）与 Linux Mint/MATE/XFCE 等传统桌面；Wayland 会话经 XWayland 运行（详见[常见问题排查](#常见问题排查)）。
+- **桌面兼容**：原生适配 Ubuntu 20.04/22.04/24.04/26.04（GNOME AppIndicator）与 Linux Mint/MATE/XFCE 等传统桌面；Wayland 会话经 XWayland 运行（详见[常见问题排查](#常见问题排查)）。
 
 ---
 
@@ -208,13 +208,23 @@ cd build && ctest --output-on-failure && cd ..
 
 ### 3. 一键生成 Debian 安装包 (.deb)
 ```bash
-./build-deb.sh            # 增量编译并打包生成 build-deb/simplescreenshot_1.0.7-1_amd64.deb
+./build-deb.sh            # 增量编译并打包生成 build-deb/simplescreenshot_1.0.7-2_amd64.deb
 ./build-deb.sh --clean    # 清空构建目录后全量重新打包
+./build-deb.sh --distro ubuntu26.04   # 打包并标记构建基线(见下方说明)
 ```
 安装生成的 deb 包：
 ```bash
-sudo dpkg -i build-deb/simplescreenshot_1.0.7-1_amd64.deb
+sudo apt install ./build-deb/simplescreenshot_1.0.7-2_amd64.deb
 ```
+
+> **关于发布的四个安装包**：deb 的 `Depends` 由构建机上的 `dpkg-shlibdeps` 生成，而 Ubuntu 24.10 起
+> `libgtk-3-0`、`libglib2.0-0` 等运行时库改名为 `*t64`。因此在 Ubuntu 20.04 基线上构建的包在 26.04 上
+> 依赖无法满足，反之亦然。Release 会分别在 20.04、22.04、24.04、26.04 容器中构建并发布四个包：
+> `simplescreenshot_<版本>-2ubuntu20.04_amd64.deb`（Ubuntu 20.04、Mint 20.x）、
+> `...ubuntu22.04...`（Ubuntu 22.04、Mint 21.x）、`...ubuntu24.04...`（Ubuntu 24.04、Mint 22.x）、
+> `...ubuntu26.04...`（Ubuntu 26.04、Mint 27）。
+> 在本机直接 `./build-deb.sh` 不带 `--distro` 时，产物仍按当前系统依赖生成，文件名保持
+> `simplescreenshot_<版本>-2_amd64.deb`。
 
 ---
 

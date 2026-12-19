@@ -2,8 +2,14 @@
 # Build the Debian (.deb) package for SimpleScreenShot via CMake/CPack.
 #
 # Usage:
-#   ./build-deb.sh           incremental build + package into build-deb/
-#   ./build-deb.sh --clean   wipe build-deb/ first, then full rebuild + package
+#   ./build-deb.sh                    incremental build + package into build-deb/
+#   ./build-deb.sh --clean            wipe build-deb/ first, then full rebuild + package
+#   ./build-deb.sh --distro ubuntu26.04
+#                                     tag the package with the build baseline,
+#                                     e.g. simplescreenshot_1.0.7-2ubuntu26.04_amd64.deb
+#                                     (Ubuntu 24.10+ renamed several runtime
+#                                     libraries to *t64, so the 20.04-built
+#                                     package cannot be installed there)
 #
 # The development build directory (build/) is not touched; packaging uses
 # its own build-deb/ directory.
@@ -12,13 +18,25 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 BUILD_DIR=build-deb
+CLEAN=0
+DISTRO=""
 
-if [[ "${1:-}" == "--clean" ]]; then
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --clean) CLEAN=1 ;;
+        --distro) DISTRO="${2:-}"; shift ;;
+        --distro=*) DISTRO="${1#*=}" ;;
+        *)
+            echo "未知参数: $1 (支持: --clean, --distro <tag>)" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [[ "$CLEAN" == 1 ]]; then
     rm -rf "$BUILD_DIR"
     echo "==> 已清除 $BUILD_DIR/"
-elif [[ -n "${1:-}" ]]; then
-    echo "未知参数: $1 (支持: --clean)" >&2
-    exit 2
 fi
 
 for dep in cmake dpkg-shlibdeps pkg-config file; do
@@ -32,8 +50,8 @@ for dep in cmake dpkg-shlibdeps pkg-config file; do
     fi
 done
 
-echo "==> 配置 CMake (Release)"
-cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
+echo "==> 配置 CMake (Release${DISTRO:+, 包标记 $DISTRO})"
+cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DSC_PACKAGE_DISTRO="$DISTRO"
 
 echo "==> 编译 ($(nproc) 并行)"
 cmake --build "$BUILD_DIR" -j"$(nproc)"
